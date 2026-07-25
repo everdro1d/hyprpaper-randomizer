@@ -32,6 +32,7 @@ Python script to randomly change my hyprpaper wallpaper from all files in a dire
 - `--multi` : apply one randomly selected wallpaper per monitor
 - `--fit-mode MODE` : change wallpaper fit mode (`contain`, `cover`, `tile`, or `fill`; default: `contain`)
 - `--use-vertical` : when monitor transform is vertical (1 or 3), select portrait images; otherwise use horizontal images (0 or 2)
+- `--verbose` : enable debug logging
 
 ## Tab completion
 
