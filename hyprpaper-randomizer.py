@@ -37,6 +37,7 @@ import time
 import random
 import subprocess
 import argparse
+import logging
 
 try:
     from PIL import Image, ImageStat
@@ -65,6 +66,13 @@ MAXHIST = 50
 THROTTLE = Path("/tmp/hyprpaper-randomizer-throttle")
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VALID_FIT_MODES = ("contain", "cover", "tile", "fill")
+LOGGER = logging.getLogger("hyprpaper-randomizer")
+
+
+def setup_logging(verbose: bool):
+    level = logging.DEBUG if verbose else logging.WARNING
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(message)s")
+    LOGGER.debug("Verbose logging enabled")
 
 
 # ---------------------------------------------------------------------------
@@ -73,8 +81,10 @@ VALID_FIT_MODES = ("contain", "cover", "tile", "fill")
 
 def ensure_dirs():
     for d in (APPDIR, CACHEDIR, DBDIR):
+        LOGGER.debug("Ensuring directory exists: %s", d)
         d.mkdir(parents=True, exist_ok=True)
     HISTFILE.touch(exist_ok=True)
+    LOGGER.debug("Ensured history file exists: %s", HISTFILE)
 
 
 # ---------------------------------------------------------------------------
@@ -86,11 +96,15 @@ def throttle():
     if THROTTLE.exists():
         try:
             prev = int(THROTTLE.read_text().strip() or "0")
+            LOGGER.debug("Throttle last timestamp: %s", prev)
         except Exception:
+            LOGGER.debug("Failed reading throttle file: %s", THROTTLE, exc_info=True)
             prev = 0
         if (N - prev) < 1:
+            LOGGER.debug("Throttling execution: now=%s prev=%s", N, prev)
             sys.exit(0)
     THROTTLE.write_text(str(N))
+    LOGGER.debug("Updated throttle timestamp at %s", THROTTLE)
 
 
 # ---------------------------------------------------------------------------
@@ -99,18 +113,22 @@ def throttle():
 
 def get_active_cache_name():
     if not ACTIVE_FILE.exists():
+        LOGGER.debug("Active cache file missing: %s", ACTIVE_FILE)
         return None
     name = ACTIVE_FILE.read_text().strip()
+    LOGGER.debug("Active cache name read: %s", name if name else "(empty)")
     return name if name else None
 
 
 def set_active_cache_name(name):
     ACTIVE_FILE.write_text(name + "\n")
+    LOGGER.debug("Set active cache to '%s'", name)
 
 
 def clear_active_cache():
     if ACTIVE_FILE.exists():
         ACTIVE_FILE.unlink()
+        LOGGER.debug("Cleared active cache file")
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +150,9 @@ def list_cache_names():
 def load_cache_meta(name):
     p = cache_meta_path(name)
     if not p.exists():
+        LOGGER.debug("Cache metadata not found for '%s' at %s", name, p)
         return None
+    LOGGER.debug("Loading cache metadata for '%s' from %s", name, p)
     with open(p) as f:
         return json.load(f)
 
@@ -141,6 +161,7 @@ def save_cache_meta(meta):
     p = cache_meta_path(meta["name"])
     with open(p, "w") as f:
         json.dump(meta, f, indent=2)
+    LOGGER.debug("Saved cache metadata for '%s' to %s", meta["name"], p)
 
 
 # ---------------------------------------------------------------------------
@@ -207,10 +228,12 @@ def _has_column(conn, column: str):
 def open_db(db_path: Path):
     """Open (or create) a v4 cache DB at db_path.  Migrates legacy/v2/v3 DBs."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    LOGGER.debug("Opening DB: %s", db_path)
     conn = sqlite3.connect(str(db_path), timeout=5)
     conn.row_factory = sqlite3.Row
     if _is_legacy_db(conn):
         # Legacy schema detected — drop and recreate.
+        LOGGER.debug("Legacy DB schema detected for %s; recreating tables", db_path)
         conn.execute("DROP TABLE IF EXISTS cache")
         conn.execute("DROP TABLE IF EXISTS images")
         conn.commit()
@@ -220,10 +243,12 @@ def open_db(db_path: Path):
     conn.commit()
     # Migrate v2 → v3: add luminance column if missing.
     if not _has_column(conn, "luminance"):
+        LOGGER.debug("Applying DB migration: add luminance column")
         conn.execute("ALTER TABLE images ADD COLUMN luminance REAL")
         conn.commit()
     # Migrate v3 → v4: add image orientation column if missing.
     if not _has_column(conn, "isHorizontal"):
+        LOGGER.debug("Applying DB migration: add isHorizontal column")
         conn.execute("ALTER TABLE images ADD COLUMN isHorizontal INTEGER")
         conn.execute(
             "UPDATE images SET isHorizontal = CASE WHEN width > height THEN 1 ELSE 0 END "
@@ -285,6 +310,7 @@ def file_stat(path: Path):
         st = path.stat()
         return int(st.st_mtime), int(st.st_size)
     except Exception:
+        LOGGER.debug("Failed to stat file: %s", path, exc_info=True)
         return 0, 0
 
 
@@ -294,6 +320,7 @@ def get_image_dimensions(path: Path):
             with Image.open(path) as im:
                 return im.width, im.height
         except Exception:
+            LOGGER.debug("PIL failed reading dimensions for %s", path, exc_info=True)
             pass
     try:
         out = subprocess.check_output(
@@ -305,7 +332,9 @@ def get_image_dimensions(path: Path):
         if len(parts) >= 2:
             return int(parts[0]), int(parts[1])
     except Exception:
+        LOGGER.debug("identify failed reading dimensions for %s", path, exc_info=True)
         pass
+    LOGGER.debug("Could not determine image dimensions: %s", path)
     return None
 
 
@@ -327,6 +356,7 @@ def compute_luminance(path: Path):
     used instead to better distinguish light from dark images.
     """
     if Image is None or ImageStat is None:
+        LOGGER.debug("PIL unavailable; luminance disabled for %s", path)
         return None
     try:
         with Image.open(path) as im:
@@ -351,6 +381,7 @@ def compute_luminance(path: Path):
                     return float(value)
         return float(mean_lum)
     except Exception:
+        LOGGER.debug("Failed computing luminance for %s", path, exc_info=True)
         return None
 
 
@@ -363,13 +394,16 @@ def iter_images(sources, maxdepth: int, followlinks: bool = True):
     for base in sources:
         base = Path(base)
         if not base.exists():
+            LOGGER.debug("Skipping missing source directory: %s", base)
             continue
+        LOGGER.debug("Scanning source directory: %s (maxdepth=%s)", base, maxdepth)
         for root, dirs, files in os.walk(str(base), followlinks=followlinks):
             try:
                 rel = Path(root).relative_to(base)
                 # rel.parts is empty when root == base (depth 0).
                 depth = len(rel.parts) if rel.parts else 0
             except Exception:
+                LOGGER.debug("Failed depth calculation for root=%s base=%s", root, base, exc_info=True)
                 depth = maxdepth
             if depth >= maxdepth:
                 dirs[:] = []
@@ -396,9 +430,11 @@ def run_cache_update(name: str):
 
     scan_started_at = int(time.time())
     scanned = updated = unchanged = pruned = matched = nonmatch = 0
+    LOGGER.debug("Running cache update for '%s' using sources=%s max_depth=%s", name, sources, max_depth)
 
     image_paths = list(iter_images(sources, max_depth))
     total_images = len(image_paths)
+    LOGGER.debug("Cache '%s' scan discovered %s image(s)", name, total_images)
 
     if total_images == 0:
         print("[Processing image 0 / 0]")
@@ -416,6 +452,8 @@ def run_cache_update(name: str):
             m = 1 if is_acceptable(w, h) else 0
             is_horizontal = 1 if int(w) > int(h) else 0
             lum = compute_luminance(p) if m else None
+            if not m:
+                LOGGER.debug("Image rejected by match criteria: %s (w=%s h=%s)", p, w, h)
             db_upsert(conn, sp, m, is_horizontal, w, h, mtime, size, scan_started_at, lum)
             updated += 1
             if m:
@@ -436,6 +474,10 @@ def run_cache_update(name: str):
     pruned = db_prune(conn, scan_started_at)
     conn.commit()
     conn.close()
+    LOGGER.debug(
+        "Cache '%s' update stats scanned=%s updated=%s unchanged=%s pruned=%s matched=%s nonmatch=%s",
+        name, scanned, updated, unchanged, pruned, matched, nonmatch
+    )
 
     print(f"Cache '{name}' update complete:")
     print(f"  scanned:   {scanned}")
@@ -472,6 +514,10 @@ def choose_wallpaper(name: str, light: bool = False, dark: bool = False, is_hori
             sql = "SELECT path FROM images WHERE match=1 AND isHorizontal=?"
             params = (1 if is_horizontal else 0,)
         rows = conn.execute(sql, params).fetchall()
+        LOGGER.debug(
+            "Wallpaper query cache='%s' ignore_history=%s light=%s dark=%s is_horizontal=%s rows=%s",
+            name, ignore_history, light, dark, is_horizontal, len(rows)
+        )
         if ignore_history:
             return [row[0] for row in rows]
         return [row[0] for row in rows if row[0] not in history_set]
@@ -481,12 +527,18 @@ def choose_wallpaper(name: str, light: bool = False, dark: bool = False, is_hori
 
     if not candidates:
         # Fallback: any match=1 candidate (ignore history).
+        LOGGER.debug("No non-history candidates for cache '%s'; retrying with history allowed", name)
         candidates = _query(ignore_history=True)
 
     conn.close()
 
     if not candidates:
+        LOGGER.debug(
+            "No candidates found for cache='%s' light=%s dark=%s is_horizontal=%s",
+            name, light, dark, is_horizontal
+        )
         return None
+    LOGGER.debug("Selected from %s candidate(s) for cache '%s'", len(candidates), name)
     return Path(random.choice(candidates))
 
 
@@ -500,17 +552,29 @@ def notify(summary: str, body: str = ""):
         cmd = ["notify-send", "hyprpaper-randomizer", summary]
         if body:
             cmd.append(body)
-        subprocess.run(cmd, stderr=subprocess.DEVNULL)
+        result = subprocess.run(cmd, stderr=subprocess.DEVNULL)
+        if result.returncode != 0:
+            LOGGER.debug("notify-send exited non-zero (%s) for summary='%s'", result.returncode, summary)
     except Exception:
-        pass
+        LOGGER.debug("Failed to send desktop notification", exc_info=True)
 
 
 def apply_wallpaper(p: Path, fit_mode: str = VALID_FIT_MODES[0]):
-    subprocess.run(["hyprctl", "hyprpaper", "wallpaper", f",{str(p)},{fit_mode}"])
+    cmd = ["hyprctl", "hyprpaper", "wallpaper", f",{str(p)},{fit_mode}"]
+    result = subprocess.run(cmd)
+    if result.returncode != 0:
+        LOGGER.warning("hyprctl wallpaper command failed (code=%s): %s", result.returncode, cmd)
+    else:
+        LOGGER.debug("Applied wallpaper command: %s", cmd)
 
 
 def apply_wallpaper_to_monitor(p: Path, monitor: str, fit_mode: str = VALID_FIT_MODES[0]):
-    subprocess.run(["hyprctl", "hyprpaper", "wallpaper", f"{monitor},{str(p)},{fit_mode}"])
+    cmd = ["hyprctl", "hyprpaper", "wallpaper", f"{monitor},{str(p)},{fit_mode}"]
+    result = subprocess.run(cmd)
+    if result.returncode != 0:
+        LOGGER.warning("hyprctl monitor wallpaper command failed (code=%s): %s", result.returncode, cmd)
+    else:
+        LOGGER.debug("Applied monitor wallpaper command: %s", cmd)
 
 
 def get_monitor_data():
@@ -522,14 +586,17 @@ def get_monitor_data():
             check=True,
         )
     except Exception:
+        LOGGER.debug("Failed to query monitor data via hyprctl", exc_info=True)
         return []
 
     try:
         monitors = json.loads(result.stdout)
     except Exception:
+        LOGGER.debug("Failed to parse monitor JSON output", exc_info=True)
         return []
 
     if not isinstance(monitors, list):
+        LOGGER.debug("Unexpected monitor payload type: %s", type(monitors).__name__)
         return []
 
     data = []
@@ -545,6 +612,7 @@ def get_monitor_data():
                     "transform": int(transform) if isinstance(transform, int) else 0,
                 }
             )
+    LOGGER.debug("Discovered %s monitor(s): %s", len(data), [m["name"] for m in data])
     return data
 
 
@@ -576,6 +644,7 @@ def cmd_cache_list():
                 conn.close()
                 db_info = f"  db: {matched}/{total} matched"
             except Exception:
+                LOGGER.debug("Failed reading DB stats for cache '%s'", name, exc_info=True)
                 db_info = "  db: (error)"
         else:
             db_info = "  db: (empty)"
@@ -652,7 +721,7 @@ def cmd_cache_switch(name: str, light: bool = False, dark: bool = False, fit_mod
                 need_update = False
             conn.close()
         except Exception:
-            pass
+            LOGGER.debug("Failed probing cache DB '%s'; forcing update", db_path, exc_info=True)
 
     if need_update:
         print(f"Cache '{name}' is empty — running update...")
@@ -763,6 +832,10 @@ def cmd_run(light: bool = False, dark: bool = False, fit_mode: str = VALID_FIT_M
         use_horizontal = True
         if use_vertical:
             use_horizontal = transform in (0, 2, 4, 6)
+        LOGGER.debug(
+            "Selecting wallpaper for monitor='%s' transform=%s use_horizontal=%s multi=%s",
+            monitor, transform, use_horizontal, multi
+        )
         if multi:
             choice = choose_wallpaper(name, light=light, dark=dark, is_horizontal=use_horizontal)
             if choice is None:
@@ -917,6 +990,8 @@ def parse_args():
                         help="change wallpaper fit mode (contain|cover|tile|fill)")
     parser.add_argument("--use-vertical", action="store_true",
                         help="when monitor transform is vertical (1/3/5/7), select portrait images instead")
+    parser.add_argument("--verbose", action="store_true",
+                        help="enable verbose debug logging to help diagnose failures")
 
     if argcomplete is not None:
         argcomplete.autocomplete(parser)
@@ -929,16 +1004,27 @@ def parse_args():
 # ---------------------------------------------------------------------------
 
 def main():
+    setup_logging("--verbose" in sys.argv[1:])
+    LOGGER.debug("Startup arguments: %s", sys.argv[1:])
+
     throttle()
     ensure_dirs()
 
     args = parse_args()
+    LOGGER.debug(
+        "Parsed args: cache_list=%s cache_init=%s cache_update=%s cache_switch=%s cache_delete=%s "
+        "cache_cycle=%s back=%s light=%s dark=%s multi=%s fit_mode=%s use_vertical=%s verbose=%s",
+        args.cache_list, args.cache_init, args.cache_update, args.cache_switch, args.cache_delete,
+        args.cache_cycle, args.back, args.light, args.dark, args.multi, args.fit_mode, args.use_vertical, args.verbose
+    )
 
     if args.cache_list:
+        LOGGER.debug("Executing command path: --cache-list")
         cmd_cache_list()
         return
 
     if args.cache_init:
+        LOGGER.debug("Executing command path: --cache-init name=%s", args.cache_init)
         if not args.wallpaper_dirs:
             print("Error: --cache-init requires at least one --wallpaper-dir PATH")
             sys.exit(2)
@@ -951,30 +1037,45 @@ def main():
         return
 
     if args.cache_update:
+        LOGGER.debug("Executing command path: --cache-update name=%s", args.cache_update)
         cmd_cache_update(args.cache_update)
         return
 
     if args.cache_switch:
         fit_mode = resolve_fit_mode(args.fit_mode)
+        LOGGER.debug(
+            "Executing command path: --cache-switch name=%s fit_mode=%s multi=%s use_vertical=%s",
+            args.cache_switch, fit_mode, args.multi, args.use_vertical
+        )
         cmd_cache_switch(args.cache_switch, light=args.light, dark=args.dark, fit_mode=fit_mode, multi=args.multi,
                          use_vertical=args.use_vertical)
         return
 
     if args.cache_delete:
+        LOGGER.debug("Executing command path: --cache-delete target=%s", args.cache_delete)
         cmd_cache_delete(args.cache_delete)
         return
 
     if args.back:
+        LOGGER.debug("Executing command path: --back")
         cmd_back()
         return
 
     if args.cache_cycle:
         fit_mode = resolve_fit_mode(args.fit_mode)
+        LOGGER.debug(
+            "Executing command path: --cache-cycle fit_mode=%s multi=%s use_vertical=%s",
+            fit_mode, args.multi, args.use_vertical
+        )
         cmd_cache_cycle(light=args.light, dark=args.dark, fit_mode=fit_mode, multi=args.multi,
                         use_vertical=args.use_vertical)
         return
 
     fit_mode = resolve_fit_mode(args.fit_mode)
+    LOGGER.debug(
+        "Executing command path: default run fit_mode=%s multi=%s use_vertical=%s",
+        fit_mode, args.multi, args.use_vertical
+    )
 
     cmd_run(light=args.light, dark=args.dark, fit_mode=fit_mode, multi=args.multi, use_vertical=args.use_vertical)
 
