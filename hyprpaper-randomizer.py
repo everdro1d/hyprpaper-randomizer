@@ -100,9 +100,14 @@ def throttle():
         except Exception:
             LOGGER.debug("Failed reading throttle file: %s", THROTTLE, exc_info=True)
             prev = 0
-        if (N - prev) < 1:
-            LOGGER.debug("Throttling execution: now=%s prev=%s", N, prev)
-            sys.exit(0)
+        if prev > N or (N - prev) < 1:
+            if prev > N:
+                LOGGER.warning("Throttle file timestamp is in the future (prev=%s, now=%s). Resetting.", prev, N,)
+                prev = 0
+
+            if (N - prev) < 1:
+                LOGGER.debug("Throttling execution: now=%s prev=%s", N, prev)
+                sys.exit(0)
     THROTTLE.write_text(str(N))
     LOGGER.debug("Updated throttle timestamp at %s", THROTTLE)
 
