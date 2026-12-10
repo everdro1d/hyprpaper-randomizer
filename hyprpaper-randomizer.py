@@ -58,6 +58,7 @@ except ImportError:
 APPDIR = Path.home() / ".cache" / "hyprpaper-randomizer"
 ACTIVE_FILE = APPDIR / "active-cache"
 HISTFILE = APPDIR / "history"
+LOCKFILE = APPDIR / "lock"
 CACHEDIR = APPDIR / "caches"
 DBDIR = APPDIR / "db"
 
@@ -84,6 +85,7 @@ def ensure_dirs():
         LOGGER.debug("Ensuring directory exists: %s", d)
         d.mkdir(parents=True, exist_ok=True)
     HISTFILE.touch(exist_ok=True)
+    LOCKFILE.touch(exist_ok=True)
     LOGGER.debug("Ensured history file exists: %s", HISTFILE)
 
 
@@ -304,6 +306,27 @@ def db_count_rows(conn):
 
 def db_count_matched(conn):
     return conn.execute("SELECT COUNT(*) FROM images WHERE match=1").fetchone()[0]
+
+
+# ---------------------------------------------------------------------------
+# Lock file helpers
+# ---------------------------------------------------------------------------
+
+def get_lockfile_state():
+    if not LOCKFILE.exists():
+        LOGGER.error("Failed to get lockfile state - lockfile does not exist")
+        return
+    text = LOCKFILE.read_text()
+    state = False
+    if text == "True":
+        state = True
+    elif text != "False":
+        LOGGER.warning("Lockfile state is not 'True' or 'False', assuming false. lockfile_state='%s'", text)
+    return state
+
+
+def write_lockfile_state(state: bool):
+    LOCKFILE.write_text(f"{str(state)}")
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +848,11 @@ def cmd_run(light: bool = False, dark: bool = False, fit_mode: str = VALID_FIT_M
 
     num_monitors = len(monitors)
 
+    # check if the curent wallpapers are locked
+    if get_lockfile_state():
+        print("Wallpapers are locked, skipping change...")
+        return
+
     applied = []
     for monitor_data in monitors:
         monitor = monitor_data["name"]
@@ -914,6 +942,17 @@ def cmd_back():
 
     write_history(prev_history)
 
+
+# ---------------------------------------------------------------------------
+# --lock
+# ---------------------------------------------------------------------------
+
+def cmd_lock():
+    lock_state = get_lockfile_state()
+    new_state = not lock_state
+    write_lockfile_state(new_state)
+
+
 # ---------------------------------------------------------------------------
 # Tab-completion helpers
 # ---------------------------------------------------------------------------
@@ -992,6 +1031,8 @@ def parse_args():
                         help="when monitor transform is vertical (1/3/5/7), select portrait images instead")
     parser.add_argument("--verbose", action="store_true",
                         help="enable verbose debug logging to help diagnose failures")
+    parser.add_argument("--lock", action="store_true",
+                        help="switch lock state of the currently applied wallpapers")
 
     if argcomplete is not None:
         argcomplete.autocomplete(parser)
@@ -1013,9 +1054,10 @@ def main():
     args = parse_args()
     LOGGER.debug(
         "Parsed args: cache_list=%s cache_init=%s cache_update=%s cache_switch=%s cache_delete=%s "
-        "cache_cycle=%s back=%s light=%s dark=%s multi=%s fit_mode=%s use_vertical=%s verbose=%s",
+        "cache_cycle=%s back=%s light=%s dark=%s multi=%s fit_mode=%s use_vertical=%s verbose=%s lock=%s",
         args.cache_list, args.cache_init, args.cache_update, args.cache_switch, args.cache_delete,
-        args.cache_cycle, args.back, args.light, args.dark, args.multi, args.fit_mode, args.use_vertical, args.verbose
+        args.cache_cycle, args.back, args.light, args.dark, args.multi, args.fit_mode, args.use_vertical, args.verbose,
+        args.lock
     )
 
     if args.cache_list:
@@ -1076,6 +1118,11 @@ def main():
         "Executing command path: default run fit_mode=%s multi=%s use_vertical=%s",
         fit_mode, args.multi, args.use_vertical
     )
+
+    if args.lock:
+        LOGGER.debug("Executing command path: --lock")
+        cmd_lock()
+        return
 
     cmd_run(light=args.light, dark=args.dark, fit_mode=fit_mode, multi=args.multi, use_vertical=args.use_vertical)
 
