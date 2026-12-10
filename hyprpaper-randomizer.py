@@ -565,21 +565,16 @@ def notify(summary: str, body: str = ""):
 
 
 def apply_wallpaper(p: Path, fit_mode: str = VALID_FIT_MODES[0]):
-    cmd = ["hyprctl", "hyprpaper", "wallpaper", f",{str(p)},{fit_mode}"]
-    result = subprocess.run(cmd)
-    if result.returncode != 0:
-        LOGGER.warning("hyprctl wallpaper command failed (code=%s): %s", result.returncode, cmd)
-    else:
-        LOGGER.debug("Applied wallpaper command: %s", cmd)
+    apply_wallpaper_to_monitor(p,"",fit_mode)
 
 
 def apply_wallpaper_to_monitor(p: Path, monitor: str, fit_mode: str = VALID_FIT_MODES[0]):
     cmd = ["hyprctl", "hyprpaper", "wallpaper", f"{monitor},{str(p)},{fit_mode}"]
     result = subprocess.run(cmd)
     if result.returncode != 0:
-        LOGGER.warning("hyprctl monitor wallpaper command failed (code=%s): %s", result.returncode, cmd)
+        LOGGER.warning("hyprctl wallpaper command failed (code=%s): %s", result.returncode, cmd)
     else:
-        LOGGER.debug("Applied monitor wallpaper command: %s", cmd)
+        LOGGER.debug("Applied wallpaper command: %s", cmd)
 
 
 def get_monitor_data():
