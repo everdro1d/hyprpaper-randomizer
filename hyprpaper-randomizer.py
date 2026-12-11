@@ -951,6 +951,9 @@ def cmd_lock():
     lock_state = get_lockfile_state()
     new_state = not lock_state
     write_lockfile_state(new_state)
+    msg = f"Lock state set to: {str(new_state)}"
+    print(msg)
+    notify(msg)
 
 
 # ---------------------------------------------------------------------------
