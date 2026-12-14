@@ -1,10 +1,10 @@
 # hyprpaper randomizer
-Python script to randomly change my hyprpaper wallpaper from all files in a directory, selecting by monitor orientation when requested.
+Python application to randomly change my hyprpaper wallpaper from all files in a directory, selecting by monitor orientation when requested.
 
 ## Implements:
 - caching to avoid checking image data every time
 - allows for multiple caches and multiple source dirs per cache
-- history to go back up to 50 wallpapers
+- history to go back up to 50 wallpapers (per monitor)
 - follows symlinks and has configurable max depth to search
 - luminance measurement for light/dark mode selection
 - per-monitor random selection
@@ -27,6 +27,7 @@ Python script to randomly change my hyprpaper wallpaper from all files in a dire
 
 ### Normal Run
 - `--back` : rewind to previous wallpaper using history
+- `--lock` : lock the current wallpapers (don't change until unlocked)
 - `--light` : select only light wallpapers (luminance > midpoint)
 - `--dark` : select only dark wallpapers (luminance < midpoint)
 - `--multi` : apply one randomly selected wallpaper per monitor

@@ -18,7 +18,7 @@
 
         pname = "hyprpaper-randomizer";
         description = "Wallpaper randomizer for hyprpaper with a bunch of useful features";
-        version = "1.0.0";
+        version = "4.1.0";
 
         pythonDeps = ps: with ps; [
           pillow
@@ -31,12 +31,7 @@
 
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.difference ./. (
-              pkgs.lib.fileset.unions [
-                ./flake.nix
-                ./flake.lock
-              ]
-            );
+            fileset = ./hyprpaper_randomizer;
           };
 
           dependencies = pythonDeps pythonPackages;
@@ -51,9 +46,9 @@
 
             mkdir -p $out/share/${pname} $out/bin
             cp -r . $out/share/${pname}/
-            chmod +x $out/share/${pname}/${pname}.py
 
-            ln -s $out/share/${pname}/${pname}.py $out/bin/${pname}
+            printf '#!/usr/bin/env bash\n# PYTHON_ARGCOMPLETE_OK\nexec python3 -m hyprpaper_randomizer.main "$@"\n' > $out/bin/${pname}
+            chmod +x $out/bin/${pname}
 
             wrapProgram $out/bin/${pname} \
               --prefix PYTHONPATH : "${pythonPackages.makePythonPath (pythonDeps pythonPackages)}:$out/share/${pname}" \
@@ -98,8 +93,8 @@
 
           shellHook = ''
             echo "Python dev environment ready"
-            echo "try: python3 ${pname}.py"
-            eval "$(register-python-argcomplete ${pname}.py)"
+            echo "try: python3 -m hyprpaper_randomizer.main"
+            eval "$(register-python-argcomplete -m hyprpaper_randomizer.main)"
           '';
         };
 
