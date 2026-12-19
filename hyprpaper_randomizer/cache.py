@@ -33,6 +33,33 @@ MAXHIST = 50
 HISTFILE = APPDIR / "history"
 LOCKFILE = APPDIR / "lock"
 
+THROTTLE = APPDIR / "hyprpaper-randomizer-throttle"
+
+
+# ---------------------------------------------------------------------------
+# Throttle
+# ---------------------------------------------------------------------------
+
+def throttle():
+    N = int(time.time())
+    if THROTTLE.exists():
+        try:
+            prev = int(THROTTLE.read_text().strip() or "0")
+            LOGGER.debug("Throttle last timestamp: %s", prev)
+        except Exception:
+            LOGGER.debug("Failed reading throttle file: %s", THROTTLE, exc_info=True)
+            prev = 0
+        if prev > N or (N - prev) < 1:
+            if prev > N:
+                LOGGER.warning("Throttle file timestamp is in the future (prev=%s, now=%s). Resetting.", prev, N,)
+                prev = 0
+
+            if (N - prev) < 1:
+                LOGGER.debug("Throttling execution: now=%s prev=%s", N, prev)
+                sys.exit(0)
+    THROTTLE.write_text(str(N))
+    LOGGER.debug("Updated throttle timestamp at %s", THROTTLE)
+
 
 # ---------------------------------------------------------------------------
 # App directory bootstrap (ensure exists)

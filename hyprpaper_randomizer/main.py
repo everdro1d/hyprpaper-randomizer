@@ -30,9 +30,7 @@ Storage layout (~/.cache/hyprpaper-randomizer/):
 """
 
 
-from pathlib import Path
 import sys
-import time
 import argparse
 try:
     import argcomplete
@@ -57,39 +55,12 @@ from hyprpaper_randomizer.commands import (
 from hyprpaper_randomizer.cache import (
         list_cache_names,
         ensure_dirs,
+        throttle,
 )
 
 from hyprpaper_randomizer.logger import LOGGER, setup_logging
 
 from hyprpaper_randomizer.wallpaper import VALID_FIT_MODES
-
-
-THROTTLE = Path("/tmp/hyprpaper-randomizer-throttle")
-
-
-# ---------------------------------------------------------------------------
-# Throttle
-# ---------------------------------------------------------------------------
-
-def throttle():
-    N = int(time.time())
-    if THROTTLE.exists():
-        try:
-            prev = int(THROTTLE.read_text().strip() or "0")
-            LOGGER.debug("Throttle last timestamp: %s", prev)
-        except Exception:
-            LOGGER.debug("Failed reading throttle file: %s", THROTTLE, exc_info=True)
-            prev = 0
-        if prev > N or (N - prev) < 1:
-            if prev > N:
-                LOGGER.warning("Throttle file timestamp is in the future (prev=%s, now=%s). Resetting.", prev, N,)
-                prev = 0
-
-            if (N - prev) < 1:
-                LOGGER.debug("Throttling execution: now=%s prev=%s", N, prev)
-                sys.exit(0)
-    THROTTLE.write_text(str(N))
-    LOGGER.debug("Updated throttle timestamp at %s", THROTTLE)
 
 
 # ---------------------------------------------------------------------------
