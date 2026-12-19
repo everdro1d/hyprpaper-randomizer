@@ -94,7 +94,7 @@
           shellHook = ''
             echo "Python dev environment ready"
             echo "try: python3 -m hyprpaper_randomizer.main"
-            eval "$(register-python-argcomplete -m hyprpaper_randomizer.main)"
+            eval "$(register-python-argcomplete hyprpaper_randomizer.main)"
           '';
         };
 
